@@ -1,0 +1,62 @@
+# Read by libNIMA. See https://github.com/nimaltd/libNIMA
+#
+# The version is written here only. libNIMA makes src/max31865_version.h from it
+# on every install. The copy in the repository is for those who use the code
+# without libNIMA, and --lint says when the two differ.
+
+name: max31865
+version: 2.0.0
+version_header: src/max31865_version.h
+description: MAX31865 RTD to digital converter for PT100 and PT1000 sensors, 2, 3 or 4 wires, on the STM32 HAL
+repository: https://github.com/nimaltd/max31865
+license: Apache-2.0
+
+# The projects it is installed into: STM32, made by CubeMX.
+platform: stm32
+
+# What this library is.
+# kind:     driver, middleware, rtos, protocol, filesystem, utility, bsp
+# category: sensor, storage, display, communication, wireless, rtos, timing,
+#           power, input, math, system
+kind: driver
+category: sensor
+
+# Capabilities this library gives other libraries. An RTOS would say [rtos].
+provides: []
+
+# What the project has to offer before this library works.
+requires:
+  libnima: 1.5.0       # the oldest libNIMA that reads this file
+  libraries:
+    - nimaltd/osal >= 1.1.0   # osal_pause() for the wait in max31865_read(), bare metal or RTOS
+  peripherals:
+    - type: spi
+      count: 1
+      note: Full-Duplex Master, 8 bits, MSB first, CPHA 2 Edge, 5 MHz at most; chips on other chip selects can share it
+    - type: gpio
+      count: 1
+      note: one push pull output for each chip's chip select, output level High
+
+stm32:
+  requires:
+    hal: true                 # HAL SPI and GPIO, and the tick
+    cmsis: false
+    rtos: optional            # none, or FreeRTOS or ThreadX, set in osal_config.h
+    hal_modules: [spi, gpio]  # must be enabled in stm32xxxx_hal_conf.h
+    c_standard: c11
+
+# Every file keeps the path it has here, so src/ lands in the user's project
+# just as it sits.
+
+# There is no configuration file: max31865 has no settings.
+headers:
+  - src/max31865.h
+sources:
+  - src/max31865.c
+
+# Copied as they are, alongside the code.
+extras:
+  - LICENSE.md
+  - NOTICE
+  - README.md
+  - CHANGELOG.md
