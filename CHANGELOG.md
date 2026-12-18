@@ -23,9 +23,10 @@ every old call with its new one, under "Coming from version 1".
   `MAX31865_ERR_FAULT`, with the chip's fault bits.
 - **`max31865_init()` checks that the chip answers**, and that the SPI is set up
   for it: CPHA 2 Edge and 8 bits.
-- **`max31865_read_nb()` reads in the background**, with `max31865_process()` and
-  `max31865_wait()`, and `max31865_read()` waits through osal, so with an RTOS
-  the other threads run. The RTOS is set in `osal_config.h`.
+- **`max31865_read_nb()` reads a step at a time**: called on every pass of the
+  loop, it returns `MAX31865_ERR_BUSY` until the read is done, then the result,
+  and the call after starts the next read. `max31865_read()` waits through
+  osal, so with an RTOS the other threads run. The RTOS is set in `osal_config.h`.
 - The temperature is a whole number in hundredths of a degree Celsius,
   `temperature`, and not a `float`.
 - Errors are a `max31865_err_t`, not a `bool`: a failed transfer, a missing chip

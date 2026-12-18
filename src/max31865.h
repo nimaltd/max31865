@@ -81,9 +81,9 @@ typedef enum
  */
 typedef enum
 {
-    MAX31865_ERR_NONE      = 0, /**< Done, or from max31865_read_nb(), started.              */
+    MAX31865_ERR_NONE      = 0, /**< Done: the temperature is new.                           */
     MAX31865_ERR_INVALID   = 1, /**< No init, a value out of range, or the SPI set up wrong. */
-    MAX31865_ERR_BUSY      = 2, /**< A max31865_read_nb() job still runs on this handle.     */
+    MAX31865_ERR_BUSY      = 2, /**< The read goes on: call max31865_read_nb() again.        */
     MAX31865_ERR_SPI       = 3, /**< The HAL refused or timed out a transfer.                */
     MAX31865_ERR_NO_DEVICE = 4, /**< The chip does not answer as one.                        */
     MAX31865_ERR_FAULT     = 5, /**< The chip saw a fault. The bits are in fault.            */
@@ -100,7 +100,7 @@ typedef struct
     GPIO_TypeDef      *cs_port;     /**< The port of the chip select pin.                      */
     uint16_t          cs_pin;       /**< The chip select pin, a GPIO_PIN_ value.               */
     uint8_t           config;       /**< The configuration register between reads.             */
-    uint8_t           step;         /**< What max31865_process() does next.                    */
+    uint8_t           step;         /**< Where the read is.                                    */
     uint32_t          start;        /**< The HAL_GetTick() the step began at.                  */
     uint32_t          rref;         /**< The reference resistor, hundredths of an ohm.         */
     uint32_t          r0;           /**< The RTD at 0 C, hundredths of an ohm.                 */
@@ -133,21 +133,9 @@ max31865_err_t max31865_read(max31865_t *handle);
 
 /*****************************************************************************************************/
 /**
- * @brief max31865_read() as a job. Returns at once, and max31865_process() does the rest.
+ * @brief Read a step at a time: MAX31865_ERR_BUSY until it is done. Call it on every pass.
  */
 max31865_err_t max31865_read_nb(max31865_t *handle);
-
-/*****************************************************************************************************/
-/**
- * @brief Move the job on and say whether it still runs. Returns at once.
- */
-bool max31865_process(max31865_t *handle);
-
-/*****************************************************************************************************/
-/**
- * @brief Wait until the job has ended, and say how it ended.
- */
-max31865_err_t max31865_wait(max31865_t *handle);
 
 #ifdef __cplusplus
 }

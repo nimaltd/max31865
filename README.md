@@ -13,7 +13,7 @@ One call reads the temperature, from -200 to 850 degrees, and an open or shorted
 ## ✨ What you get
 
 - `max31865_read()` turns the bias on, lets it settle, converts and reads.
-  `max31865_read_nb()` does it in the background of your main loop
+  `max31865_read_nb()` does it a step at a time, called on every pass of your main loop
 - PT100 and PT1000, on 2, 3 or 4 wires, with the 50 or 60 Hz filter
 - The temperature from the resistance by IEC 60751, above and below 0 degrees,
   to the nearest hundredth. It is worked out in whole numbers, so nothing needs
@@ -194,33 +194,28 @@ max31865_init(&outside, &hspi1, CS2_GPIO_Port, CS2_Pin, MAX31865_WIRES_4,
 
 ### Without waiting
 
-`max31865_read()` waits about 78 ms, most of it the chip's own. `max31865_read_nb()` starts the same thing and returns at once, and `max31865_process()` moves it on from your main loop:
+`max31865_read()` waits about 78 ms, most of it the chip's own. `max31865_read_nb()` does the same read a step at a time and returns at once. Call it on every pass of your main loop:
 
 ```c
-max31865_read_nb(&rtd);
-
 while (1)
 {
-    if (!max31865_process(&rtd))
-    {
-        if (max31865_wait(&rtd) == MAX31865_ERR_NONE)
-        {
-            show(rtd.temperature);
-        }
+    max31865_err_t err = max31865_read_nb(&rtd);
 
-        max31865_read_nb(&rtd);
+    if (err == MAX31865_ERR_NONE)
+    {
+        show(rtd.temperature);
     }
 
     /* The rest of your program. */
 }
 ```
 
-- `max31865_process()` returns at once: `true` while the job runs, `false` once it has ended
-- `max31865_wait()` waits until it has ended, and returns how it ended. Called once `max31865_process()` has said `false`, it returns at once
+- `MAX31865_ERR_BUSY` while the read goes on, then `MAX31865_ERR_NONE` with a new `temperature`, or the error that ended it
+- The call after that starts the next read. So the loop above reads about every 78 ms, and a loop that wants fewer reads calls it less often, or stops calling it once it has one
 
-It does not matter how often you call `max31865_process()`. A late call only makes the job end later, and keeps the bias on that much longer. Until the job has ended, every other call on that handle gets `MAX31865_ERR_BUSY`.
+It does not matter how often you call it. A late call only makes the read end later, and keeps the bias on that much longer.
 
-Two handles run their jobs side by side, even on one SPI: each moves a few bytes, and the chips do the waiting.
+Two handles read side by side, even on one SPI: each moves a few bytes, and the chips do the waiting.
 
 ### With an RTOS
 
@@ -245,9 +240,7 @@ Start the RTOS first. With one set, call every function from a thread, `max31865
 |---|---|
 | `max31865_err_t max31865_init(max31865_t *handle, SPI_HandleTypeDef *hspi, GPIO_TypeDef *cs_port, uint16_t cs_pin, max31865_wires_t wires, max31865_filter_t filter, uint32_t rref, uint32_t r0)` | Set up one chip, and check that it answers |
 | `max31865_err_t max31865_read(max31865_t *handle)` | Read the temperature into `temperature` |
-| `max31865_err_t max31865_read_nb(max31865_t *handle)` | The same as a job: start it and return at once |
-| `bool max31865_process(max31865_t *handle)` | Move the job on. `true` while it runs. Returns at once |
-| `max31865_err_t max31865_wait(max31865_t *handle)` | Wait until the job has ended, and return how it ended |
+| `max31865_err_t max31865_read_nb(max31865_t *handle)` | The same a step at a time: `MAX31865_ERR_BUSY` until done. Returns at once |
 
 What a `max31865_t` holds for you to read:
 
@@ -259,9 +252,9 @@ What a `max31865_t` holds for you to read:
 
 | Error | Means |
 |---|---|
-| `MAX31865_ERR_NONE` | Done, or from `max31865_read_nb()`, started |
+| `MAX31865_ERR_NONE` | Done: the temperature is new |
 | `MAX31865_ERR_INVALID` | A handle that is not set up, a value out of range, or the SPI not set up for the chip |
-| `MAX31865_ERR_BUSY` | A `max31865_read_nb()` job still runs on this handle |
+| `MAX31865_ERR_BUSY` | The read goes on: call `max31865_read_nb()` again |
 | `MAX31865_ERR_SPI` | The HAL refused a transfer, or timed it out |
 | `MAX31865_ERR_NO_DEVICE` | The chip does not answer as one: not there, or wired wrong |
 | `MAX31865_ERR_FAULT` | The chip saw a fault. `fault` says which |

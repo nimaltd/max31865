@@ -83,7 +83,7 @@
  */
 typedef enum
 {
-    MAX31865_STEP_IDLE    = 0, /**< No job.                                       */
+    MAX31865_STEP_IDLE    = 0, /**< No read.                                      */
     MAX31865_STEP_BIAS    = 1, /**< The bias is on, and settles.                  */
     MAX31865_STEP_CONVERT = 2, /**< The chip converts.                            */
 
@@ -95,6 +95,7 @@ typedef enum
  * ****************************************************************************************************
 */
 
+static void           max31865_step(max31865_t *handle);
 static max31865_err_t max31865_transfer(const max31865_t *handle, uint8_t *tx, uint8_t *rx,
                                         uint16_t len);
 static max31865_err_t max31865_read_reg(const max31865_t *handle, uint8_t reg, uint8_t *data,
@@ -245,11 +246,12 @@ max31865_err_t max31865_read(max31865_t *handle)
 {
     max31865_err_t err = max31865_read_nb(handle);
 
-    /* Only a job this call started is waited for. One refused with BUSY is
-       someone else's, and its result is not this call's. */
-    if (err == MAX31865_ERR_NONE)
+    /* The bias settling and the conversion pass here. With an RTOS the other
+       threads run meanwhile. */
+    while (err == MAX31865_ERR_BUSY)
     {
-        err = max31865_wait(handle);
+        osal_pause();
+        err = max31865_read_nb(handle);
     }
 
     return err;
@@ -257,10 +259,12 @@ max31865_err_t max31865_read(max31865_t *handle)
 
 /*****************************************************************************************************/
 /**
- * @brief max31865_read() as a job. Returns at once, and max31865_process() does the rest.
+ * @brief Read the temperature a step at a time. Call it on every pass of the loop. Not from an interrupt.
  *
  * @param[in,out] handle  Handle from max31865_init().
- * @return MAX31865_ERR_NONE once started, or the MAX31865_ERR_ value that says what went wrong.
+ * @return MAX31865_ERR_BUSY while the read goes on, then MAX31865_ERR_NONE with a new
+ *         temperature, or the MAX31865_ERR_ value that says what went wrong. The call after
+ *         that starts the next read.
  */
 max31865_err_t max31865_read_nb(max31865_t *handle)
 {
@@ -274,50 +278,53 @@ max31865_err_t max31865_read_nb(max31865_t *handle)
     {
         if (handle->hspi == NULL)
         {
-            /* max31865_wait() reports it too. */
-            handle->result = err;
             break;
         }
 
-        if (handle->step != (uint8_t)MAX31865_STEP_IDLE)
+        /* A call with no read under way starts one. */
+        if (handle->step == (uint8_t)MAX31865_STEP_IDLE)
         {
-            err = MAX31865_ERR_BUSY;
-            break;
+            /* Bias on, and the last read's faults cleared. The bias warms the
+               RTD, so it is on only while a read runs. */
+            config = handle->config | MAX31865_CONFIG_BIAS | MAX31865_CONFIG_CLEAR;
+            err    = max31865_write_reg(handle, MAX31865_REG_CONFIG, &config, 1U);
+            if (err != MAX31865_ERR_NONE)
+            {
+                handle->result = err;
+                break;
+            }
+
+            handle->start = HAL_GetTick();
+            handle->step  = (uint8_t)MAX31865_STEP_BIAS;
         }
 
-        /* Bias on, and the last read's faults cleared. The bias warms the RTD,
-           so it is on only while a read runs. */
-        config = handle->config | MAX31865_CONFIG_BIAS | MAX31865_CONFIG_CLEAR;
-        err    = max31865_write_reg(handle, MAX31865_REG_CONFIG, &config, 1U);
-        if (err != MAX31865_ERR_NONE)
-        {
-            handle->result = err;
-            break;
-        }
+        max31865_step(handle);
 
-        handle->start = HAL_GetTick();
-        handle->step  = (uint8_t)MAX31865_STEP_BIAS;
+        err = (handle->step == (uint8_t)MAX31865_STEP_IDLE) ? handle->result : MAX31865_ERR_BUSY;
     }
     while (false);
 
     return err;
 }
 
+/*
+ * ****************************************************************************************************
+ * Private function implementations
+ * ****************************************************************************************************
+*/
+
 /*****************************************************************************************************/
 /**
- * @brief Move the job on and say whether it still runs. Returns at once. Not from an interrupt.
+ * @brief Move the read on as far as the time allows. Returns at once.
  *
- * @param[in,out] handle  Handle from max31865_init().
- * @return true while the job runs, false once it has ended or when none runs.
+ * @param[in,out] handle  Handle from max31865_init(), with a read under way.
  */
-bool max31865_process(max31865_t *handle)
+static void max31865_step(max31865_t *handle)
 {
     uint32_t       now = HAL_GetTick();
     max31865_err_t err;
     uint16_t       code = 0U;
     uint8_t        config;
-
-    assert_param(handle != NULL);
 
     switch ((max31865_step_t)handle->step)
     {
@@ -356,37 +363,10 @@ bool max31865_process(max31865_t *handle)
 
         case MAX31865_STEP_IDLE:
         default:
-            /* No job. */
+            /* No read. */
             break;
     }
-
-    return (handle->step != (uint8_t)MAX31865_STEP_IDLE);
 }
-
-/*****************************************************************************************************/
-/**
- * @brief Wait until the job has ended, and say how it ended. Not from an interrupt.
- *
- * @param[in,out] handle  Handle from max31865_init().
- * @return How the last job ended, as max31865_read() would have returned it.
- */
-max31865_err_t max31865_wait(max31865_t *handle)
-{
-    assert_param(handle != NULL);
-
-    while (max31865_process(handle))
-    {
-        osal_pause();
-    }
-
-    return handle->result;
-}
-
-/*
- * ****************************************************************************************************
- * Private function implementations
- * ****************************************************************************************************
-*/
 
 /*****************************************************************************************************/
 /**
@@ -487,10 +467,10 @@ static max31865_err_t max31865_measure(max31865_t *handle, uint16_t *code)
 
 /*****************************************************************************************************/
 /**
- * @brief End the job: bias off, and the result kept.
+ * @brief End the read: bias off, and the result kept.
  *
  * @param[in,out] handle  Handle from max31865_init().
- * @param[in]     err     How the job went.
+ * @param[in]     err     How the read went.
  */
 static void max31865_end(max31865_t *handle, max31865_err_t err)
 {

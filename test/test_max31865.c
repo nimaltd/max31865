@@ -49,7 +49,7 @@
 */
 
 #define MS                  1000U
-#define NULL_CALLS          7
+#define NULL_CALLS          5
 #define NEVER               UINT64_MAX
 
 /* PT100 with the 430 Ohm reference of most boards, in hundredths of an ohm. */
@@ -664,8 +664,6 @@ static void test_init_refuses_what_cannot_work(void)
     /* A handle that is not set up does nothing, and says so. */
     TEST_ASSERT_EQUAL(MAX31865_ERR_INVALID, max31865_read(&rtd));
     TEST_ASSERT_EQUAL(MAX31865_ERR_INVALID, max31865_read_nb(&rtd));
-    TEST_ASSERT_FALSE(max31865_process(&rtd));
-    TEST_ASSERT_EQUAL(MAX31865_ERR_INVALID, max31865_wait(&rtd));
     TEST_ASSERT_EQUAL_UINT32(0U, transfers);
 }
 
@@ -898,42 +896,59 @@ static void test_a_voltage_fault(void)
 
 /*****************************************************************************************************/
 /**
- * @brief read_nb() returns at once, and process() moves the job on. Another read is BUSY.
+ * @brief read_nb() returns at once, BUSY until the read is done, and the call after starts the next.
  */
-static void test_read_nb_is_a_job(void)
+static void test_read_nb_moves_the_read_on(void)
 {
-    uint32_t steps = 0U;
-    uint32_t before;
+    uint32_t       steps = 0U;
+    uint32_t       before;
+    max31865_err_t err;
 
     init_pt100();
 
-    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read_nb(&rtd));
-    TEST_ASSERT_TRUE(chip.bias_on != NEVER);
-    TEST_ASSERT_TRUE(max31865_process(&rtd));
-
-    /* Refused, with nothing on the SPI. */
-    before = transfers;
     TEST_ASSERT_EQUAL(MAX31865_ERR_BUSY, max31865_read_nb(&rtd));
-    TEST_ASSERT_EQUAL(MAX31865_ERR_BUSY, max31865_read(&rtd));
-    TEST_ASSERT_EQUAL_UINT32(before, transfers);
+    TEST_ASSERT_TRUE(chip.bias_on != NEVER);
 
-    while (max31865_process(&rtd))
+    do
     {
         now += MS;
         steps++;
+        err = max31865_read_nb(&rtd);
     }
+    while (err == MAX31865_ERR_BUSY);
 
-    TEST_ASSERT_TRUE(steps >= 76U);
-    TEST_ASSERT_TRUE(steps <= 79U);
+    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, err);
+    TEST_ASSERT_TRUE(steps >= 77U);
+    TEST_ASSERT_TRUE(steps <= 80U);
     TEST_ASSERT_EQUAL_UINT32(0U, pauses);
-    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, rtd.result);
     TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
 
-    /* Ended: wait answers at once, with nothing on the SPI. */
+    /* The call after starts the next read, and the bias goes on again. */
     before = transfers;
-    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_wait(&rtd));
-    TEST_ASSERT_FALSE(max31865_process(&rtd));
-    TEST_ASSERT_EQUAL_UINT32(before, transfers);
+    TEST_ASSERT_EQUAL(MAX31865_ERR_BUSY, max31865_read_nb(&rtd));
+    TEST_ASSERT_TRUE(transfers > before);
+
+    while (max31865_read_nb(&rtd) == MAX31865_ERR_BUSY)
+    {
+        now += MS;
+    }
+
+    TEST_ASSERT_EQUAL_UINT32(2U, conversions);
+}
+
+/*****************************************************************************************************/
+/**
+ * @brief max31865_read() during a read started by max31865_read_nb() ends that read.
+ */
+static void test_read_ends_a_read_nb_under_way(void)
+{
+    init_pt100();
+
+    TEST_ASSERT_EQUAL(MAX31865_ERR_BUSY, max31865_read_nb(&rtd));
+    now += 20U * MS;
+    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read(&rtd));
+    TEST_ASSERT_EQUAL_UINT32(1U, conversions);
+    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
 }
 
 /*****************************************************************************************************/
@@ -942,16 +957,16 @@ static void test_read_nb_is_a_job(void)
  */
 static void test_a_slow_loop(void)
 {
+    max31865_err_t err;
+
     init_pt100();
 
-    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read_nb(&rtd));
-
-    while (max31865_process(&rtd))
+    while ((err = max31865_read_nb(&rtd)) == MAX31865_ERR_BUSY)
     {
         now += 40U * MS;
     }
 
-    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, rtd.result);
+    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, err);
     TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
 }
 
@@ -964,12 +979,12 @@ static void late_in_a_tick(max31865_filter_t filter)
     uint64_t tick;
 
     init_with(MAX31865_WIRES_3, filter, RREF_PT100, R0_PT100);
-    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read_nb(&rtd));
+    TEST_ASSERT_EQUAL(MAX31865_ERR_BUSY, max31865_read_nb(&rtd));
 
     /* The bias step ends 990 us into a tick, so the conversion starts there. */
     tick = now / MS;
     now  = ((tick + 11U) * MS) + 990U;
-    TEST_ASSERT_TRUE(max31865_process(&rtd));
+    TEST_ASSERT_EQUAL(MAX31865_ERR_BUSY, max31865_read_nb(&rtd));
     TEST_ASSERT_EQUAL_UINT32(1U, conversions);
 
     /* From then on, the loop comes back at the start of every tick. */
@@ -977,7 +992,7 @@ static void late_in_a_tick(max31865_filter_t filter)
     {
         now = ((now / MS) + 1U) * MS;
     }
-    while (max31865_process(&rtd));
+    while (max31865_read_nb(&rtd) == MAX31865_ERR_BUSY);
 
     TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, rtd.result);
     TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
@@ -1045,7 +1060,7 @@ static void test_a_transfer_fails_in_a_read(void)
         TEST_ASSERT_EQUAL(cases[i].result, max31865_read(&rtd));
         TEST_ASSERT_EQUAL(cases[i].result, rtd.result);
         TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
-        TEST_ASSERT_FALSE(max31865_process(&rtd));
+        TEST_ASSERT_EQUAL_UINT8(0U, rtd.step);
 
         /* The bias is off, but where turning it off was the transfer that failed. */
         bias_may_stay = (cases[i].fail == (cases[i].open ? 5U : 4U));
@@ -1079,12 +1094,12 @@ static void test_the_wait_pauses(void)
 static void test_init_again_mid_read(void)
 {
     init_pt100();
-    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read_nb(&rtd));
+    TEST_ASSERT_EQUAL(MAX31865_ERR_BUSY, max31865_read_nb(&rtd));
     now += 20U * MS;
-    TEST_ASSERT_TRUE(max31865_process(&rtd));
+    TEST_ASSERT_EQUAL(MAX31865_ERR_BUSY, max31865_read_nb(&rtd));
 
     init_pt100();
-    TEST_ASSERT_FALSE(max31865_process(&rtd));
+    TEST_ASSERT_EQUAL_UINT8(0U, rtd.step);
     TEST_ASSERT_EQUAL_HEX8(0U, chip.reg[0] & 0x80U);
 
     /* The conversion the first read started ends unread. */
@@ -1124,9 +1139,7 @@ static void test_null_pointers_are_caught_by_assert(void)
                                         MAX31865_FILTER_50HZ, RREF_PT100, R0_PT100);
                     break;
                 case 3: (void)max31865_read(NULL); break;
-                case 4: (void)max31865_read_nb(NULL); break;
-                case 5: (void)max31865_process(NULL); break;
-                default: (void)max31865_wait(NULL); break;
+                default: (void)max31865_read_nb(NULL); break;
             }
 
             TEST_FAIL_MESSAGE("a NULL went through");
@@ -1161,7 +1174,8 @@ int main(void)
     RUN_TEST(test_an_open_rtd);
     RUN_TEST(test_a_shorted_rtd);
     RUN_TEST(test_a_voltage_fault);
-    RUN_TEST(test_read_nb_is_a_job);
+    RUN_TEST(test_read_nb_moves_the_read_on);
+    RUN_TEST(test_read_ends_a_read_nb_under_way);
     RUN_TEST(test_a_slow_loop);
     RUN_TEST(test_late_in_a_tick);
     RUN_TEST(test_a_lost_bit_at_init);
