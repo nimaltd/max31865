@@ -144,7 +144,7 @@ max31865_err_t max31865_init(max31865_t *handle, SPI_HandleTypeDef *hspi, GPIO_T
     assert_param(cs_port != NULL);
 
     /* Not set up until it has worked. */
-    handle->hspi = NULL;
+    handle->priv.hspi = NULL;
 
     /* Runs once. A check that fails breaks out to the one return at the end. */
     do
@@ -174,17 +174,17 @@ max31865_err_t max31865_init(max31865_t *handle, SPI_HandleTypeDef *hspi, GPIO_T
             break;
         }
 
-        handle->hspi        = hspi;
-        handle->cs_port     = cs_port;
-        handle->cs_pin      = cs_pin;
-        handle->rref        = rref;
-        handle->r0          = r0;
-        handle->step        = (uint8_t)MAX31865_STEP_IDLE;
-        handle->temperature = 0;
-        handle->fault       = 0U;
-        handle->result      = MAX31865_ERR_NONE;
-        handle->config      = ((wires == MAX31865_WIRES_3) ? MAX31865_CONFIG_3_WIRE : 0U) |
-                              ((filter == MAX31865_FILTER_50HZ) ? MAX31865_CONFIG_50HZ : 0U);
+        handle->priv.hspi        = hspi;
+        handle->priv.cs_port     = cs_port;
+        handle->priv.cs_pin      = cs_pin;
+        handle->priv.rref        = rref;
+        handle->priv.r0          = r0;
+        handle->priv.step        = (uint8_t)MAX31865_STEP_IDLE;
+        handle->data.temperature = 0;
+        handle->data.fault       = 0U;
+        handle->data.result      = MAX31865_ERR_NONE;
+        handle->priv.config      = ((wires == MAX31865_WIRES_3) ? MAX31865_CONFIG_3_WIRE : 0U) |
+                                   ((filter == MAX31865_FILTER_50HZ) ? MAX31865_CONFIG_50HZ : 0U);
 
         HAL_GPIO_WritePin(cs_port, cs_pin, GPIO_PIN_SET);
 
@@ -222,14 +222,14 @@ max31865_err_t max31865_init(max31865_t *handle, SPI_HandleTypeDef *hspi, GPIO_T
         }
 
         /* Bias off, no conversions, and any fault from before cleared. */
-        config = handle->config | MAX31865_CONFIG_CLEAR;
+        config = handle->priv.config | MAX31865_CONFIG_CLEAR;
         err    = max31865_write_reg(handle, MAX31865_REG_CONFIG, &config, 1U);
     }
     while (false);
 
     if (err != MAX31865_ERR_NONE)
     {
-        handle->hspi = NULL;
+        handle->priv.hspi = NULL;
     }
 
     return err;
@@ -276,31 +276,32 @@ max31865_err_t max31865_read_nb(max31865_t *handle)
     /* Runs once. A check that fails breaks out to the one return at the end. */
     do
     {
-        if (handle->hspi == NULL)
+        if (handle->priv.hspi == NULL)
         {
             break;
         }
 
         /* A call with no read under way starts one. */
-        if (handle->step == (uint8_t)MAX31865_STEP_IDLE)
+        if (handle->priv.step == (uint8_t)MAX31865_STEP_IDLE)
         {
             /* Bias on, and the last read's faults cleared. The bias warms the
                RTD, so it is on only while a read runs. */
-            config = handle->config | MAX31865_CONFIG_BIAS | MAX31865_CONFIG_CLEAR;
+            config = handle->priv.config | MAX31865_CONFIG_BIAS | MAX31865_CONFIG_CLEAR;
             err    = max31865_write_reg(handle, MAX31865_REG_CONFIG, &config, 1U);
             if (err != MAX31865_ERR_NONE)
             {
-                handle->result = err;
+                handle->data.result = err;
                 break;
             }
 
-            handle->start = HAL_GetTick();
-            handle->step  = (uint8_t)MAX31865_STEP_BIAS;
+            handle->priv.start = HAL_GetTick();
+            handle->priv.step  = (uint8_t)MAX31865_STEP_BIAS;
         }
 
         max31865_step(handle);
 
-        err = (handle->step == (uint8_t)MAX31865_STEP_IDLE) ? handle->result : MAX31865_ERR_BUSY;
+        err = (handle->priv.step == (uint8_t)MAX31865_STEP_IDLE) ? handle->data.result
+                                                                 : MAX31865_ERR_BUSY;
     }
     while (false);
 
@@ -326,20 +327,20 @@ static void max31865_step(max31865_t *handle)
     uint16_t       code = 0U;
     uint8_t        config;
 
-    switch ((max31865_step_t)handle->step)
+    switch ((max31865_step_t)handle->priv.step)
     {
         case MAX31865_STEP_BIAS:
             /* More ticks than the time, since two ticks 10 apart can be only
                9.001 ms apart. */
-            if ((now - handle->start) > MAX31865_BIAS_MS)
+            if ((now - handle->priv.start) > MAX31865_BIAS_MS)
             {
                 /* The conversion starts as the chip select goes high. */
-                config = handle->config | MAX31865_CONFIG_BIAS | MAX31865_CONFIG_ONE_SHOT;
+                config = handle->priv.config | MAX31865_CONFIG_BIAS | MAX31865_CONFIG_ONE_SHOT;
                 err    = max31865_write_reg(handle, MAX31865_REG_CONFIG, &config, 1U);
                 if (err == MAX31865_ERR_NONE)
                 {
-                    handle->start = now;
-                    handle->step  = (uint8_t)MAX31865_STEP_CONVERT;
+                    handle->priv.start = now;
+                    handle->priv.step  = (uint8_t)MAX31865_STEP_CONVERT;
                 }
                 else
                 {
@@ -349,14 +350,14 @@ static void max31865_step(max31865_t *handle)
             break;
 
         case MAX31865_STEP_CONVERT:
-            if ((now - handle->start) > (((handle->config & MAX31865_CONFIG_50HZ) != 0U) ?
+            if ((now - handle->priv.start) > (((handle->priv.config & MAX31865_CONFIG_50HZ) != 0U) ?
                                              MAX31865_CONVERT_50HZ_MS : MAX31865_CONVERT_60HZ_MS))
             {
                 max31865_end(handle, max31865_measure(handle, &code));
 
-                if (handle->result == MAX31865_ERR_NONE)
+                if (handle->data.result == MAX31865_ERR_NONE)
                 {
-                    handle->temperature = max31865_celsius(handle, code);
+                    handle->data.temperature = max31865_celsius(handle, code);
                 }
             }
             break;
@@ -383,9 +384,9 @@ static max31865_err_t max31865_transfer(const max31865_t *handle, uint8_t *tx, u
 {
     HAL_StatusTypeDef status;
 
-    HAL_GPIO_WritePin(handle->cs_port, handle->cs_pin, GPIO_PIN_RESET);
-    status = HAL_SPI_TransmitReceive(handle->hspi, tx, rx, len, MAX31865_SPI_TIMEOUT_MS);
-    HAL_GPIO_WritePin(handle->cs_port, handle->cs_pin, GPIO_PIN_SET);
+    HAL_GPIO_WritePin(handle->priv.cs_port, handle->priv.cs_pin, GPIO_PIN_RESET);
+    status = HAL_SPI_TransmitReceive(handle->priv.hspi, tx, rx, len, MAX31865_SPI_TIMEOUT_MS);
+    HAL_GPIO_WritePin(handle->priv.cs_port, handle->priv.cs_pin, GPIO_PIN_SET);
 
     return (status == HAL_OK) ? MAX31865_ERR_NONE : MAX31865_ERR_SPI;
 }
@@ -455,7 +456,7 @@ static max31865_err_t max31865_measure(max31865_t *handle, uint16_t *code)
     /* Bit 0 says the chip saw a fault. Which one, its own register says. */
     if ((err == MAX31865_ERR_NONE) && ((rtd[1] & 0x01U) != 0U))
     {
-        err = max31865_read_reg(handle, MAX31865_REG_FAULT, &handle->fault, 1U);
+        err = max31865_read_reg(handle, MAX31865_REG_FAULT, &handle->data.fault, 1U);
         if (err == MAX31865_ERR_NONE)
         {
             err = MAX31865_ERR_FAULT;
@@ -476,10 +477,10 @@ static void max31865_end(max31865_t *handle, max31865_err_t err)
 {
     /* Off however the read went, since it warms the RTD. A failed write is the
        result only when nothing went wrong before it. */
-    max31865_err_t off = max31865_write_reg(handle, MAX31865_REG_CONFIG, &handle->config, 1U);
+    max31865_err_t off = max31865_write_reg(handle, MAX31865_REG_CONFIG, &handle->priv.config, 1U);
 
-    handle->result = (err != MAX31865_ERR_NONE) ? err : off;
-    handle->step   = (uint8_t)MAX31865_STEP_IDLE;
+    handle->data.result = (err != MAX31865_ERR_NONE) ? err : off;
+    handle->priv.step   = (uint8_t)MAX31865_STEP_IDLE;
 }
 
 /*****************************************************************************************************/
@@ -517,8 +518,8 @@ static int64_t max31865_ratio(int32_t celsius)
  */
 static uint16_t max31865_code(const max31865_t *handle, int32_t celsius)
 {
-    int64_t code = (max31865_ratio(celsius) * (int64_t)handle->r0 * MAX31865_FULL_SCALE) /
-                   ((int64_t)handle->rref * MAX31865_RATIO_ONE);
+    int64_t code = (max31865_ratio(celsius) * (int64_t)handle->priv.r0 * MAX31865_FULL_SCALE) /
+                   ((int64_t)handle->priv.rref * MAX31865_RATIO_ONE);
 
     return (code > 0xFFFF) ? 0xFFFFU : (uint16_t)code;
 }
@@ -533,8 +534,8 @@ static uint16_t max31865_code(const max31865_t *handle, int32_t celsius)
  */
 static int32_t max31865_celsius(const max31865_t *handle, uint16_t code)
 {
-    int64_t measured = ((int64_t)code * (int64_t)handle->rref * MAX31865_RATIO_ONE) /
-                       ((int64_t)handle->r0 * MAX31865_FULL_SCALE);
+    int64_t measured = ((int64_t)code * (int64_t)handle->priv.rref * MAX31865_RATIO_ONE) /
+                       ((int64_t)handle->priv.r0 * MAX31865_FULL_SCALE);
     int32_t low      = MAX31865_COLDEST;
     int32_t high     = MAX31865_HOTTEST;
     int32_t mid;

@@ -153,7 +153,8 @@ static double code_at(double celsius, double rref, double r0)
  */
 static int32_t exact(uint16_t code)
 {
-    double ratio = (double)code * ((double)rtd.rref / 100.0) / 32768.0 / ((double)rtd.r0 / 100.0);
+    double ratio = (double)code * ((double)rtd.priv.rref / 100.0) / 32768.0 /
+                   ((double)rtd.priv.r0 / 100.0);
     double low   = -200.0;
     double high  = 850.0;
     int    i;
@@ -182,7 +183,8 @@ static int32_t exact(uint16_t code)
  */
 static bool near_half(uint16_t code)
 {
-    double ratio = (double)code * ((double)rtd.rref / 100.0) / 32768.0 / ((double)rtd.r0 / 100.0);
+    double ratio = (double)code * ((double)rtd.priv.rref / 100.0) / 32768.0 /
+                   ((double)rtd.priv.r0 / 100.0);
     double low   = -200.0;
     double high  = 850.0;
     double hundredths;
@@ -580,12 +582,12 @@ static void test_init_sets_the_chip_up(void)
 {
     init_pt100();
 
-    TEST_ASSERT_EQUAL_PTR(&hspi, rtd.hspi);
+    TEST_ASSERT_EQUAL_PTR(&hspi, rtd.priv.hspi);
     TEST_ASSERT_EQUAL_HEX8(0x11U, chip.reg[0]);
     TEST_ASSERT_EQUAL_UINT32(0U, conversions);
-    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, rtd.result);
-    TEST_ASSERT_EQUAL_INT32(0, rtd.temperature);
-    TEST_ASSERT_EQUAL_HEX8(0U, rtd.fault);
+    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, rtd.data.result);
+    TEST_ASSERT_EQUAL_INT32(0, rtd.data.temperature);
+    TEST_ASSERT_EQUAL_HEX8(0U, rtd.data.fault);
 
     /* Floor of the code at 850 C, plus one, as the chip flags a code at or above
        it. The low one is a code below -200 C's. */
@@ -634,13 +636,13 @@ static void test_init_refuses_what_cannot_work(void)
 
     for (i = 0U; i < (sizeof(cases) / sizeof(cases[0])); i++)
     {
-        rtd.hspi = &hspi;
+        rtd.priv.hspi = &hspi;
         TEST_ASSERT_EQUAL(MAX31865_ERR_INVALID,
                           max31865_init(&rtd, &hspi, &port, GPIO_PIN_4,
                                         (max31865_wires_t)cases[i].wires,
                                         (max31865_filter_t)cases[i].filter, cases[i].rref,
                                         cases[i].r0));
-        TEST_ASSERT_NULL(rtd.hspi);
+        TEST_ASSERT_NULL(rtd.priv.hspi);
     }
 
     /* The widest that works: a reference of 10 kOhm, and an RTD equal to it. */
@@ -677,7 +679,7 @@ static void test_init_finds_no_chip(void)
     TEST_ASSERT_EQUAL(MAX31865_ERR_NO_DEVICE,
                       max31865_init(&rtd, &hspi, &port, GPIO_PIN_4, MAX31865_WIRES_3,
                                     MAX31865_FILTER_50HZ, RREF_PT100, R0_PT100));
-    TEST_ASSERT_NULL(rtd.hspi);
+    TEST_ASSERT_NULL(rtd.priv.hspi);
     TEST_ASSERT_EQUAL(MAX31865_ERR_INVALID, max31865_read(&rtd));
 
     /* A data line pulled low reads zeros, and is no chip either. */
@@ -685,7 +687,7 @@ static void test_init_finds_no_chip(void)
     TEST_ASSERT_EQUAL(MAX31865_ERR_NO_DEVICE,
                       max31865_init(&rtd, &hspi, &port, GPIO_PIN_4, MAX31865_WIRES_3,
                                     MAX31865_FILTER_50HZ, RREF_PT100, R0_PT100));
-    TEST_ASSERT_NULL(rtd.hspi);
+    TEST_ASSERT_NULL(rtd.priv.hspi);
 }
 
 /*****************************************************************************************************/
@@ -700,11 +702,11 @@ static void test_init_reports_a_failed_transfer(void)
     {
         transfers     = 0U;
         fail_transfer = fail;
-        rtd.hspi      = &hspi;
+        rtd.priv.hspi = &hspi;
         TEST_ASSERT_EQUAL(MAX31865_ERR_SPI,
                           max31865_init(&rtd, &hspi, &port, GPIO_PIN_4, MAX31865_WIRES_3,
                                         MAX31865_FILTER_50HZ, RREF_PT100, R0_PT100));
-        TEST_ASSERT_NULL(rtd.hspi);
+        TEST_ASSERT_NULL(rtd.priv.hspi);
         TEST_ASSERT_EQUAL_UINT32(fail, transfers);
     }
 }
@@ -721,9 +723,9 @@ static void reads_at_50hz(void)
     began = now;
 
     TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read(&rtd));
-    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, rtd.result);
-    TEST_ASSERT_INT32_WITHIN(1, exact(code_now(24.37)), rtd.temperature);
-    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
+    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, rtd.data.result);
+    TEST_ASSERT_INT32_WITHIN(1, exact(code_now(24.37)), rtd.data.temperature);
+    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.data.temperature);
     TEST_ASSERT_EQUAL_UINT32(1U, conversions);
 
     /* 10 ms of bias and 66 of conversion, rounded up to whole ticks. */
@@ -750,8 +752,8 @@ static void reads_at_60hz(void)
     began        = now;
 
     TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read(&rtd));
-    TEST_ASSERT_INT32_WITHIN(1, exact(code_now(-40.0)), rtd.temperature);
-    TEST_ASSERT_INT32_WITHIN(3, -4000, rtd.temperature);
+    TEST_ASSERT_INT32_WITHIN(1, exact(code_now(-40.0)), rtd.data.temperature);
+    TEST_ASSERT_INT32_WITHIN(3, -4000, rtd.data.temperature);
     TEST_ASSERT_TRUE((now - began) >= (65U * MS));
     TEST_ASSERT_TRUE((now - began) <= (68U * MS));
 }
@@ -784,13 +786,13 @@ static void every_code(uint32_t rref, uint32_t r0)
             TEST_FAIL_MESSAGE("a code between the thresholds was not read");
         }
 
-        if ((rtd.temperature != exact(code)) &&
-            ((abs(rtd.temperature - exact(code)) > 1) || !near_half(code)))
+        if ((rtd.data.temperature != exact(code)) &&
+            ((abs(rtd.data.temperature - exact(code)) > 1) || !near_half(code)))
         {
             char message[80];
 
             (void)snprintf(message, sizeof(message), "code %u: %ld, not %ld", (unsigned)code,
-                           (long)rtd.temperature, (long)exact(code));
+                           (long)rtd.data.temperature, (long)exact(code));
             TEST_FAIL_MESSAGE(message);
         }
     }
@@ -819,11 +821,11 @@ static void test_the_ends_of_the_range(void)
 
     chip.celsius = 850.0;
     TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read(&rtd));
-    TEST_ASSERT_INT32_WITHIN(3, 85000, rtd.temperature);
+    TEST_ASSERT_INT32_WITHIN(3, 85000, rtd.data.temperature);
 
     chip.celsius = -200.0;
     TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read(&rtd));
-    TEST_ASSERT_INT32_WITHIN(3, -20000, rtd.temperature);
+    TEST_ASSERT_INT32_WITHIN(3, -20000, rtd.data.temperature);
 }
 
 /*****************************************************************************************************/
@@ -854,15 +856,15 @@ static void test_an_open_rtd(void)
 
     chip.forced = 32767;
     TEST_ASSERT_EQUAL(MAX31865_ERR_FAULT, max31865_read(&rtd));
-    TEST_ASSERT_EQUAL(MAX31865_ERR_FAULT, rtd.result);
-    TEST_ASSERT_EQUAL_HEX8(MAX31865_FAULT_HIGH, rtd.fault);
-    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
+    TEST_ASSERT_EQUAL(MAX31865_ERR_FAULT, rtd.data.result);
+    TEST_ASSERT_EQUAL_HEX8(MAX31865_FAULT_HIGH, rtd.data.fault);
+    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.data.temperature);
 
     /* Mended, and read again: the fault bits from before are gone. */
     chip.forced  = -1;
     chip.celsius = 30.0;
     TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read(&rtd));
-    TEST_ASSERT_INT32_WITHIN(3, 3000, rtd.temperature);
+    TEST_ASSERT_INT32_WITHIN(3, 3000, rtd.data.temperature);
 }
 
 /*****************************************************************************************************/
@@ -875,8 +877,8 @@ static void test_a_shorted_rtd(void)
 
     chip.forced = 0;
     TEST_ASSERT_EQUAL(MAX31865_ERR_FAULT, max31865_read(&rtd));
-    TEST_ASSERT_EQUAL_HEX8(MAX31865_FAULT_LOW, rtd.fault);
-    TEST_ASSERT_EQUAL_INT32(0, rtd.temperature);
+    TEST_ASSERT_EQUAL_HEX8(MAX31865_FAULT_LOW, rtd.data.fault);
+    TEST_ASSERT_EQUAL_INT32(0, rtd.data.temperature);
 }
 
 /*****************************************************************************************************/
@@ -889,7 +891,7 @@ static void test_a_voltage_fault(void)
 
     chip.voltage = MAX31865_FAULT_VOLTAGE;
     TEST_ASSERT_EQUAL(MAX31865_ERR_FAULT, max31865_read(&rtd));
-    TEST_ASSERT_EQUAL_HEX8(MAX31865_FAULT_VOLTAGE, rtd.fault);
+    TEST_ASSERT_EQUAL_HEX8(MAX31865_FAULT_VOLTAGE, rtd.data.fault);
 
     TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read(&rtd));
 }
@@ -921,7 +923,7 @@ static void test_read_nb_moves_the_read_on(void)
     TEST_ASSERT_TRUE(steps >= 77U);
     TEST_ASSERT_TRUE(steps <= 80U);
     TEST_ASSERT_EQUAL_UINT32(0U, pauses);
-    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
+    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.data.temperature);
 
     /* The call after starts the next read, and the bias goes on again. */
     before = transfers;
@@ -948,7 +950,7 @@ static void test_read_ends_a_read_nb_under_way(void)
     now += 20U * MS;
     TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read(&rtd));
     TEST_ASSERT_EQUAL_UINT32(1U, conversions);
-    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
+    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.data.temperature);
 }
 
 /*****************************************************************************************************/
@@ -967,7 +969,7 @@ static void test_a_slow_loop(void)
     }
 
     TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, err);
-    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
+    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.data.temperature);
 }
 
 /*****************************************************************************************************/
@@ -994,8 +996,8 @@ static void late_in_a_tick(max31865_filter_t filter)
     }
     while (max31865_read_nb(&rtd) == MAX31865_ERR_BUSY);
 
-    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, rtd.result);
-    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
+    TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, rtd.data.result);
+    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.data.temperature);
 }
 
 static void test_late_in_a_tick(void)
@@ -1016,12 +1018,12 @@ static void test_a_lost_bit_at_init(void)
 
     for (byte = 1U; byte <= 4U; byte++)
     {
-        chip.corrupt = byte;
-        rtd.hspi     = &hspi;
+        chip.corrupt  = byte;
+        rtd.priv.hspi = &hspi;
         TEST_ASSERT_EQUAL(MAX31865_ERR_NO_DEVICE,
                           max31865_init(&rtd, &hspi, &port, GPIO_PIN_4, MAX31865_WIRES_3,
                                         MAX31865_FILTER_50HZ, RREF_PT100, R0_PT100));
-        TEST_ASSERT_NULL(rtd.hspi);
+        TEST_ASSERT_NULL(rtd.priv.hspi);
     }
 }
 
@@ -1058,9 +1060,9 @@ static void test_a_transfer_fails_in_a_read(void)
 
         /* The first fault says what went wrong. The temperature stays the one before. */
         TEST_ASSERT_EQUAL(cases[i].result, max31865_read(&rtd));
-        TEST_ASSERT_EQUAL(cases[i].result, rtd.result);
-        TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
-        TEST_ASSERT_EQUAL_UINT8(0U, rtd.step);
+        TEST_ASSERT_EQUAL(cases[i].result, rtd.data.result);
+        TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.data.temperature);
+        TEST_ASSERT_EQUAL_UINT8(0U, rtd.priv.step);
 
         /* The bias is off, but where turning it off was the transfer that failed. */
         bias_may_stay = (cases[i].fail == (cases[i].open ? 5U : 4U));
@@ -1099,13 +1101,13 @@ static void test_init_again_mid_read(void)
     TEST_ASSERT_EQUAL(MAX31865_ERR_BUSY, max31865_read_nb(&rtd));
 
     init_pt100();
-    TEST_ASSERT_EQUAL_UINT8(0U, rtd.step);
+    TEST_ASSERT_EQUAL_UINT8(0U, rtd.priv.step);
     TEST_ASSERT_EQUAL_HEX8(0U, chip.reg[0] & 0x80U);
 
     /* The conversion the first read started ends unread. */
     now += 100U * MS;
     TEST_ASSERT_EQUAL(MAX31865_ERR_NONE, max31865_read(&rtd));
-    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.temperature);
+    TEST_ASSERT_INT32_WITHIN(3, 2437, rtd.data.temperature);
 }
 
 /*****************************************************************************************************/
@@ -1147,7 +1149,7 @@ static void test_null_pointers_are_caught_by_assert(void)
     }
 
     TEST_ASSERT_EQUAL_UINT32(NULL_CALLS, asserts);
-    TEST_ASSERT_EQUAL_PTR(&hspi, rtd.hspi);
+    TEST_ASSERT_EQUAL_PTR(&hspi, rtd.priv.hspi);
     TEST_ASSERT_EQUAL_UINT32(0U, transfers);
 }
 

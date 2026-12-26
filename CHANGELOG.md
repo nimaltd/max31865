@@ -31,6 +31,8 @@ every old call with its new one, under "Coming from version 1".
   `temperature`, and not a `float`.
 - Errors are a `max31865_err_t`, not a `bool`: a failed transfer, a missing chip
   and a fault are told apart.
+- **What the handle holds is in groups**: the last reading in `data`, so
+  `rtd.data.temperature`, and what the library keeps for itself in `priv`.
 - The licence is Apache 2.0. It was GPL 3, or a commercial licence.
 
 ### Fixed

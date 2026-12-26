@@ -92,22 +92,42 @@ typedef enum
 
 /*****************************************************************************************************/
 /**
+ * @brief What the last read brought.
+ */
+typedef struct
+{
+    int32_t        temperature; /**< Hundredths of a degree Celsius: 2437 is 24.37.         */
+    uint8_t        fault;       /**< The chip's fault bits, MAX31865_FAULT_, after a fault. */
+    max31865_err_t result;      /**< How the last read ended. Not NONE, and temperature
+                                     is still the one before.                               */
+
+} max31865_data_t;
+
+/*****************************************************************************************************/
+/**
+ * @brief What the library keeps for itself. Not yours to read or to change.
+ */
+typedef struct
+{
+    SPI_HandleTypeDef *hspi;    /**< The SPI, NULL until max31865_init() works.    */
+    GPIO_TypeDef      *cs_port; /**< The port of the chip select pin.              */
+    uint16_t          cs_pin;   /**< The chip select pin, a GPIO_PIN_ value.       */
+    uint8_t           config;   /**< The configuration register between reads.     */
+    uint8_t           step;     /**< Where the read is.                            */
+    uint32_t          start;    /**< The HAL_GetTick() the step began at.          */
+    uint32_t          rref;     /**< The reference resistor, hundredths of an ohm. */
+    uint32_t          r0;       /**< The RTD at 0 C, hundredths of an ohm.         */
+
+} max31865_priv_t;
+
+/*****************************************************************************************************/
+/**
  * @brief One chip. Declare one per chip and hand it to max31865_init().
  */
 typedef struct
 {
-    SPI_HandleTypeDef *hspi;        /**< The SPI, NULL until max31865_init() works.            */
-    GPIO_TypeDef      *cs_port;     /**< The port of the chip select pin.                      */
-    uint16_t          cs_pin;       /**< The chip select pin, a GPIO_PIN_ value.               */
-    uint8_t           config;       /**< The configuration register between reads.             */
-    uint8_t           step;         /**< Where the read is.                                    */
-    uint32_t          start;        /**< The HAL_GetTick() the step began at.                  */
-    uint32_t          rref;         /**< The reference resistor, hundredths of an ohm.         */
-    uint32_t          r0;           /**< The RTD at 0 C, hundredths of an ohm.                 */
-    int32_t           temperature;  /**< Hundredths of a degree Celsius: 2437 is 24.37.        */
-    uint8_t           fault;        /**< The chip's fault bits, MAX31865_FAULT_, after a fault. */
-    max31865_err_t    result;       /**< How the last read ended. Not NONE, and temperature
-                                         is still the one before.                              */
+    max31865_data_t data; /**< What the last read brought, for you to read. */
+    max31865_priv_t priv; /**< The library's own.                           */
 
 } max31865_t;
 

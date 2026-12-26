@@ -147,7 +147,7 @@ int main(void)
     {
         if (max31865_read(&rtd) == MAX31865_ERR_NONE)
         {
-            show(rtd.temperature);       /* 2437 is 24.37 degrees Celsius */
+            show(rtd.data.temperature);       /* 2437 is 24.37 degrees Celsius */
         }
     }
 }
@@ -160,7 +160,7 @@ The last two arguments are in hundredths of an ohm: the reference resistor, then
 The temperature is in hundredths of a degree. To print it without floating point:
 
 ```c
-long t = rtd.temperature;
+long t = rtd.data.temperature;
 
 printf("%s%ld.%02ld C\n", (t < 0) ? "-" : "", labs(t) / 100, labs(t) % 100);
 ```
@@ -176,7 +176,7 @@ The two resistances are where calibration goes. A sensor that reads 0.30 degrees
 Version 1 had a function for it. One line does the same:
 
 ```c
-smooth += (rtd.temperature - smooth) / 10;      /* int32_t smooth, a tenth of each change */
+smooth += (rtd.data.temperature - smooth) / 10;      /* int32_t smooth, a tenth of each change */
 ```
 
 ### Several chips
@@ -203,7 +203,7 @@ while (1)
 
     if (err == MAX31865_ERR_NONE)
     {
-        show(rtd.temperature);
+        show(rtd.data.temperature);
     }
 
     /* The rest of your program. */
@@ -239,16 +239,16 @@ Start the RTOS first. With one set, call every function from a thread, `max31865
 | Function | What it does |
 |---|---|
 | `max31865_err_t max31865_init(max31865_t *handle, SPI_HandleTypeDef *hspi, GPIO_TypeDef *cs_port, uint16_t cs_pin, max31865_wires_t wires, max31865_filter_t filter, uint32_t rref, uint32_t r0)` | Set up one chip, and check that it answers |
-| `max31865_err_t max31865_read(max31865_t *handle)` | Read the temperature into `temperature` |
+| `max31865_err_t max31865_read(max31865_t *handle)` | Read the temperature into `data.temperature` |
 | `max31865_err_t max31865_read_nb(max31865_t *handle)` | The same a step at a time: `MAX31865_ERR_BUSY` until done. Returns at once |
 
 What a `max31865_t` holds for you to read:
 
 | Member | Is |
 |---|---|
-| `temperature` | Hundredths of a degree Celsius, from the last read that worked, 0 before |
-| `fault` | The chip's fault bits, after `MAX31865_ERR_FAULT` |
-| `result` | How the last read ended |
+| `data.temperature` | Hundredths of a degree Celsius, from the last read that worked, 0 before |
+| `data.fault` | The chip's fault bits, after `MAX31865_ERR_FAULT` |
+| `data.result` | How the last read ended |
 
 | Error | Means |
 |---|---|
@@ -257,7 +257,7 @@ What a `max31865_t` holds for you to read:
 | `MAX31865_ERR_BUSY` | The read goes on: call `max31865_read_nb()` again |
 | `MAX31865_ERR_SPI` | The HAL refused a transfer, or timed it out |
 | `MAX31865_ERR_NO_DEVICE` | The chip does not answer as one: not there, or wired wrong |
-| `MAX31865_ERR_FAULT` | The chip saw a fault. `fault` says which |
+| `MAX31865_ERR_FAULT` | The chip saw a fault. `data.fault` says which |
 
 | Fault bit | Means |
 |---|---|
@@ -301,8 +301,8 @@ Version 1 is kept as the release [v1.0.0](https://github.com/nimaltd/max31865/re
 |---|---|
 | `Max31865_t` | `max31865_t` |
 | `Max31865_init(&h, &hspi, port, pin, 3, 50)`, and `_MAX31865_RREF` and `_MAX31865_RNOMINAL` in `MAX31865Conf.h` | `max31865_init(&h, &hspi, port, pin, MAX31865_WIRES_3, MAX31865_FILTER_50HZ, 43000, 10000)` |
-| `Max31865_readTempC(&h, &t)`, a `bool` and a `float` | `max31865_read(&h)`, a `max31865_err_t`, then `h.temperature` in hundredths |
-| `Max31865_readTempF(&h, &t)` | `h.temperature * 9 / 5 + 3200`, in hundredths |
+| `Max31865_readTempC(&h, &t)`, a `bool` and a `float` | `max31865_read(&h)`, a `max31865_err_t`, then `h.data.temperature` in hundredths |
+| `Max31865_readTempF(&h, &t)` | `h.data.temperature * 9 / 5 + 3200`, in hundredths |
 | `Max31865_Filter(new, last, factor)` | One line, under [Smoothing](#smoothing) |
 | `_MAX31865_USE_FREERTOS` | `OSAL_RTOS` in `osal_config.h` |
 
